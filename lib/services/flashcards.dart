@@ -81,7 +81,10 @@ class Flashcard {
       wordType: e.wordType,
       genders: e.genders,
       forms: forms,
-      english: e.english.take(5).join(', '),
+      english: [
+        e.english.take(5).join(', '),
+        if (e.englishVia != null) '(≈ ${e.englishVia})',
+      ].join(' '),
       meaning: e.meanings.firstOrNull,
       example: example,
       source: source,

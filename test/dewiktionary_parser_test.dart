@@ -28,6 +28,30 @@ const leitplanke = r"""
 }}
 """;
 
+const schuldigkeit = r"""
+== Schuldigkeit ({{Sprache|Deutsch}}) ==
+=== {{Wortart|Substantiv|Deutsch}}, {{f}} ===
+
+{{Bedeutungen}}
+:[1] Eigenschaft, in einer bestimmten Hinsicht verpflichtet zu sein
+
+{{Herkunft}}
+:[[Ableitung]] des Substantivs vom Adjektiv ''[[schuldig]]''
+
+{{Synonyme}}
+:[1] [[Pflicht#Substantiv|Pflicht]]
+
+{{Sinnverwandte Wörter}}
+:[1] [[Verpflichtung]]
+
+{{Beispiele}}
+:[1] „… meiner ''Schuldigkeit'' …“
+
+==== {{Übersetzungen}} ====
+{{Ü-Tabelle|1|G=Eigenschaft, verpflichtet zu sein|Ü-Liste=
+}}
+""";
+
 const gehen = r"""
 {{Siehe auch|[[Gehen]]}}
 == gehen ({{Sprache|Deutsch}}) ==
@@ -140,5 +164,14 @@ void main() {
       cleanWikitext('[2] {{K|trans.}} technische [[Apparat]]e [[pflegen]]'),
       '(trans.) technische Apparate pflegen',
     );
+  });
+
+  test('synonyms are read; no English when the table is empty', () {
+    final e = parseGermanEntries('Schuldigkeit', schuldigkeit).single;
+    expect(e.english, isEmpty);
+    expect(e.synonyms, ['Pflicht', 'Verpflichtung']);
+    final filled = e.withEnglish(['obligation'], via: 'Verpflichtung');
+    expect(filled.englishVia, 'Verpflichtung');
+    expect(filled.synonyms, e.synonyms);
   });
 }

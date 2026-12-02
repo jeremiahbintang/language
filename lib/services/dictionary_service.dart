@@ -331,27 +331,54 @@ class DictionaryService {
     return result;
   }
 
-  /// Fills in English meanings from en.wiktionary for complete entries whose
-  /// de.wiktionary page has no English translation (e.g. "Umverteilung").
+  /// Fills in English for complete entries whose de.wiktionary page has no
+  /// English translation: first from en.wiktionary ("Umverteilung"), then
+  /// from a synonym's translations ("Schuldigkeit" via "Verpflichtung").
   /// Failures are ignored: the entry is just shown without English.
   Future<List<GermanEntry>> _fillEnglish(List<GermanEntry> entries) async {
     if (!entries.any(_needsEnglish)) return entries;
     return Future.wait([
       for (final e in entries)
-        if (!_needsEnglish(e))
-          Future.value(e)
-        else
-          _enSenses(e.word).then((senses) {
-            final pos = _enPartOfSpeech[e.wordType];
-            final matching = senses.where((s) => s.partOfSpeech == pos);
-            final defs = (matching.isNotEmpty ? matching : senses)
-                .expand((s) => s.definitions)
-                .toSet()
-                .take(3)
-                .toList();
-            return defs.isEmpty ? e : e.withEnglish(defs);
-          }, onError: (_) => e),
+        if (!_needsEnglish(e)) Future.value(e) else _englishFor(e),
     ]);
+  }
+
+  Future<GermanEntry> _englishFor(GermanEntry e) async {
+    try {
+      final own = await _enDefinitions(e.word, e.wordType);
+      if (own.isNotEmpty) return e.withEnglish(own);
+      if (e.synonyms.isEmpty) return e;
+
+      final candidates = e.synonyms.take(3).toList();
+      final pages = await _fetchMany(candidates);
+      for (final s in candidates) {
+        final english = (pages[s] ?? [])
+            .where((x) => !x.isInflectedForm && x.wordType == e.wordType)
+            .expand((x) => x.english)
+            .take(3)
+            .toList();
+        if (english.isNotEmpty) return e.withEnglish(english, via: s);
+      }
+      for (final s in candidates) {
+        final english = await _enDefinitions(s, e.wordType);
+        if (english.isNotEmpty) return e.withEnglish(english, via: s);
+      }
+    } catch (_) {
+      // Network trouble: show the entry without English.
+    }
+    return e;
+  }
+
+  /// en.wiktionary glosses for [word], preferring [wordType]'s part of speech.
+  Future<List<String>> _enDefinitions(String word, String wordType) async {
+    final senses = await _enSenses(word);
+    final pos = _enPartOfSpeech[wordType];
+    final matching = senses.where((s) => s.partOfSpeech == pos);
+    return (matching.isNotEmpty ? matching : senses)
+        .expand((s) => s.definitions)
+        .toSet()
+        .take(3)
+        .toList();
   }
 
   static bool _needsEnglish(GermanEntry e) =>

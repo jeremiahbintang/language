@@ -28,6 +28,14 @@ class GermanEntry {
   /// English translations from {{Übersetzungen}}.
   final List<String> english;
 
+  /// When [english] was borrowed from a synonym because the word itself has
+  /// none: that synonym ("Verpflichtung" for Schuldigkeit).
+  final String? englishVia;
+
+  /// Words from {{Synonyme}}, then {{Sinnverwandte Wörter}}
+  /// (e.g. ["Verpflichtung"] for Schuldigkeit).
+  final List<String> synonyms;
+
   /// For inflected forms: base word, and notes like "Genitiv Singular des Substantivs Haus".
   final String? lemma;
   final List<String> grammarNotes;
@@ -49,14 +57,17 @@ class GermanEntry {
     this.superlative,
     this.meanings = const [],
     this.english = const [],
+    this.englishVia,
+    this.synonyms = const [],
     this.lemma,
     this.grammarNotes = const [],
     this.isName = false,
   });
 
   /// Same entry with [english] translations (e.g. filled in from
-  /// en.wiktionary when de.wiktionary has none).
-  GermanEntry withEnglish(List<String> english) => GermanEntry(
+  /// en.wiktionary when de.wiktionary has none), borrowed from synonym [via]
+  /// if given.
+  GermanEntry withEnglish(List<String> english, {String? via}) => GermanEntry(
     word: word,
     wordType: wordType,
     genders: genders,
@@ -70,6 +81,8 @@ class GermanEntry {
     superlative: superlative,
     meanings: meanings,
     english: english,
+    englishVia: via,
+    synonyms: synonyms,
     lemma: lemma,
     grammarNotes: grammarNotes,
     isName: isName,
@@ -236,6 +249,7 @@ GermanEntry? _parseBlock(String title, String heading, String block) {
     superlative: adj?['Superlativ'],
     meanings: _listSection(block, 'Bedeutungen'),
     english: _englishTranslations(block),
+    synonyms: _synonyms(block),
     lemma: lemma,
     grammarNotes: _listSection(block, 'Grammatische Merkmale'),
     isName: RegExp(
@@ -302,6 +316,25 @@ List<String> _listSection(String block, String name) {
     }
     text = cleanWikitext(text);
     if (text.isNotEmpty) out.add(text);
+  }
+  return out;
+}
+
+/// Linked words under {{Synonyme}}, then {{Sinnverwandte Wörter}}:
+/// ":[1] [[Verpflichtung]], [[Pflicht]]".
+List<String> _synonyms(String block) {
+  final out = <String>[];
+  for (final section in ['Synonyme', 'Sinnverwandte Wörter']) {
+    final start = block.indexOf('{{$section}}');
+    if (start < 0) continue;
+    for (final raw in block.substring(start).split('\n').skip(1)) {
+      final line = raw.trim();
+      if (!line.startsWith(':') && !line.startsWith('*')) break;
+      for (final m in RegExp(r'\[\[([^\]|#]+)').allMatches(line)) {
+        final w = m.group(1)!.trim();
+        if (w.isNotEmpty && !w.contains(':') && !out.contains(w)) out.add(w);
+      }
+    }
   }
   return out;
 }

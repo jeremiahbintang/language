@@ -456,7 +456,8 @@ class _EntryView extends StatelessWidget {
           if (entry.english.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              '🇬🇧 ${entry.english.take(8).join(', ')}',
+              '🇬🇧 ${entry.english.take(8).join(', ')}'
+              '${entry.englishVia != null ? '  (via ${entry.englishVia})' : ''}',
               style: theme.textTheme.bodyLarge?.copyWith(
                 color: theme.colorScheme.primary,
               ),
