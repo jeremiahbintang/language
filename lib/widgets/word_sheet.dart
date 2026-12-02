@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../screens/settings_screen.dart';
 import '../services/card_store.dart';
 import '../services/dictionary_service.dart';
 import '../services/flashcards.dart';
 import '../services/grammar_service.dart';
 import '../services/settings_store.dart';
+import 'api_key_prompt.dart';
 import 'gender_badge.dart';
 import '../services/errors.dart';
 
@@ -80,37 +80,10 @@ class _WordSheetState extends State<WordSheet> {
   SeparableMatch? _separable;
 
   Future<void> _explain() async {
-    final key = await _store.getApiKey();
+    final key = await requireApiKey(context, purpose: 'Grammar explanation');
+    if (key == null) return;
     final model = await _store.getModel();
     if (!mounted) return;
-    if (key == null) {
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('API key needed'),
-          content: const Text(
-            'Grammar explanations use Google Gemini. Add a free API key from '
-            'aistudio.google.com in Settings.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Settings'),
-            ),
-          ],
-        ),
-      );
-      if (go == true && mounted) {
-        await Navigator.of(
-          context,
-        ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
-      }
-      return;
-    }
     setState(() {
       _explanation = _grammar.explain(
         apiKey: key,

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SettingsStore {
   static const _apiKeyKey = 'gemini_api_key';
   static const _modelKey = 'gemini_model';
+  static const _markingModelKey = 'gemini_marking_model';
   static const _legacyAnthropicKey = 'anthropic_api_key';
 
   Future<String?> getApiKey() async {
@@ -36,6 +37,22 @@ class SettingsStore {
       await p.remove(_modelKey);
     } else {
       await p.setString(_modelKey, model.trim());
+    }
+  }
+
+  /// Model for marking exam texts; null means the default.
+  Future<String?> getMarkingModel() async {
+    final p = await SharedPreferences.getInstance();
+    final m = p.getString(_markingModelKey);
+    return (m == null || m.isEmpty) ? null : m;
+  }
+
+  Future<void> setMarkingModel(String? model) async {
+    final p = await SharedPreferences.getInstance();
+    if (model == null || model.trim().isEmpty) {
+      await p.remove(_markingModelKey);
+    } else {
+      await p.setString(_markingModelKey, model.trim());
     }
   }
 }

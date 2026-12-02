@@ -3,7 +3,9 @@
 A personal German reading app (Flutter, Android + web). Read daily news or a
 fairy tale, tap any word to see its dictionary meaning and grammatical form,
 and ask Gemini to explain the grammar of the sentence. Saved words are kept
-on the device for future flashcards. No login; everything is stored locally.
+on the device as flashcards. The Prüfung tab practises Goethe-Zertifikat B1
+Schreiben: Gemini writes tasks in exam format and marks your texts on the
+official criteria. No login; everything is stored locally.
 
 ## Sources
 
@@ -14,7 +16,8 @@ on the device for future flashcards. No login; everything is stored locally.
 | Dictionary | [de.wiktionary.org](https://de.wiktionary.org) (+ en.wiktionary fallback) | CC BY-SA; article, plural, verb forms, English translations |
 | Common words | [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (OpenSubtitles 2018) | CC BY-SA 4.0; forms reduced to base words via Wiktionary |
 | Flashcards | [FSRS](https://github.com/open-spaced-repetition/dart-fsrs) scheduler | 90% target retention; review history kept for later optimisation |
-| Grammar | Google Gemini API (`gemini-flash-lite-latest`, free tier) | Optional; needs a free API key from aistudio.google.com in Settings |
+| Grammar, exam tasks | Google Gemini API (`gemini-flash-lite-latest`, free tier) | Optional; needs a free API key from aistudio.google.com in Settings |
+| Exam marking | Google Gemini API (`gemini-flash-latest`, free tier) | Smaller free quota; scores are estimates |
 
 More vocabulary sources (Leipzig Corpora, DWDS, DeReWo, Goethe lists, Tatoeba…) with licences and integration notes: [docs/vocabulary-sources.md](docs/vocabulary-sources.md).
 
@@ -30,6 +33,8 @@ flutter build web --release    # → build/web
 
 ## Layout
 
-- `lib/services/` – news, stories, dictionary, Gemini grammar, local storage
-- `lib/screens/` – news list, stories, reader, saved words, settings
+- `lib/services/` – news, stories, dictionary, Gemini client and grammar,
+  B1 exam tasks/marking (`exam_*`), local storage
+- `lib/screens/` – news list, stories, reader, saved words, Prüfung (exam
+  tab, writing, feedback), settings
 - `lib/widgets/word_sheet.dart` – the bottom sheet shown when a word is tapped

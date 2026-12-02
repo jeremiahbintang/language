@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/card_store.dart';
+import '../services/exam_models.dart' show mistakeWordType;
 import '../services/flashcards.dart';
 import '../widgets/gender_badge.dart';
 
@@ -97,7 +98,10 @@ class _CardView extends StatelessWidget {
     required this.onKnown,
   });
 
+  bool get _isMistake => card.wordType == mistakeWordType;
+
   String get _prompt {
+    if (_isMistake) return 'Was gehört in die Lücke?';
     if (card.genders.isNotEmpty || card.wordType == 'Substantiv') {
       return 'Artikel · Plural · Bedeutung?';
     }
@@ -135,7 +139,10 @@ class _CardView extends StatelessWidget {
                         GenderBadge(g, style: theme.textTheme.headlineSmall),
                     Text(
                       card.word,
-                      style: theme.textTheme.displaySmall,
+                      // Mistake cards show a whole sentence.
+                      style: _isMistake
+                          ? theme.textTheme.headlineSmall
+                          : theme.textTheme.displaySmall,
                       textAlign: TextAlign.center,
                     ),
                   ],

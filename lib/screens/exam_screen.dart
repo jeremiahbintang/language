@@ -1,0 +1,506 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/errors.dart';
+import '../services/exam_models.dart';
+import '../services/exam_service.dart';
+import '../services/exam_store.dart';
+import '../services/gemini_client.dart';
+import '../services/settings_store.dart';
+import '../widgets/api_key_prompt.dart';
+import 'feedback_screen.dart';
+import 'writing_screen.dart';
+
+/// "Prüfung" tab: Goethe-Zertifikat B1 practice (Schreiben for now).
+class ExamScreen extends StatefulWidget {
+  const ExamScreen({super.key});
+
+  @override
+  State<ExamScreen> createState() => ExamScreenState();
+}
+
+class ExamScreenState extends State<ExamScreen> {
+  final _store = ExamStore();
+  List<SchreibenAttempt>? _attempts;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    final a = await _store.all();
+    if (mounted) setState(() => _attempts = a);
+  }
+
+  Future<void> _newTask(SchreibenTeil teil) async {
+    final options = await showModalBottomSheet<_TaskOptions>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _NewTaskSheet(teil: teil),
+    );
+    if (options == null || !mounted) return;
+    final key = await requireApiKey(context, purpose: 'Exam practice');
+    if (key == null || !mounted) return;
+
+    final settings = SettingsStore();
+    final model = await settings.getModel() ?? GeminiClient.defaultModel;
+    final recent = await _store.recentTopics();
+    if (!mounted) return;
+    final task = await showDialog<SchreibenTask>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _GeneratingDialog(
+        future: ExamService().generateTask(
+          apiKey: key,
+          model: model,
+          teil: teil,
+          ownTopic: options.topic,
+          avoidTopics: recent,
+        ),
+      ),
+    );
+    if (task == null || !mounted) return;
+    final now = DateTime.now();
+    final attempt = SchreibenAttempt(
+      id: now.microsecondsSinceEpoch.toString(),
+      task: task,
+      started: now,
+      updated: now,
+      timed: options.timed,
+    );
+    await _store.save(attempt);
+    await _open(attempt);
+  }
+
+  Future<void> _open(SchreibenAttempt a) async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => a.status == AttemptStatus.draft
+            ? WritingScreen(attempt: a)
+            : FeedbackScreen(attempt: a),
+      ),
+    );
+    await reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final attempts = _attempts;
+    if (attempts == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final theme = Theme.of(context);
+    final open = attempts
+        .where((a) => a.status != AttemptStatus.marked)
+        .toList();
+    final marked = attempts
+        .where((a) => a.status == AttemptStatus.marked)
+        .toList();
+
+    return RefreshIndicator(
+      onRefresh: reload,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        children: [
+          Text(
+            'Goethe-Zertifikat B1 · Schreiben',
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Pass mark: 60%. Scores are Gemini\'s estimates.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          for (final teil in SchreibenTeil.values)
+            _TeilCard(
+              teil: teil,
+              marked: marked.where((a) => a.teil == teil).toList(),
+              onNew: () => _newTask(teil),
+            ),
+          if (open.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text('Nicht fertig', style: theme.textTheme.titleSmall),
+            for (final a in open) _AttemptTile(attempt: a, onTap: _open),
+          ],
+          if (marked.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text('Verlauf', style: theme.textTheme.titleSmall),
+            for (final a in marked) _AttemptTile(attempt: a, onTap: _open),
+          ],
+          const SizedBox(height: 24),
+          const _OfficialLinks(),
+        ],
+      ),
+    );
+  }
+}
+
+class _TeilCard extends StatelessWidget {
+  final SchreibenTeil teil;
+
+  /// Marked attempts for this Teil, newest first.
+  final List<SchreibenAttempt> marked;
+  final VoidCallback onNew;
+
+  const _TeilCard({
+    required this.teil,
+    required this.marked,
+    required this.onNew,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final last = marked.firstOrNull?.marking;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${teil.label} · ${teil.title}',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${teil.description} · ~${teil.targetWords} Wörter · '
+                        '${teil.minutes} Min · ${teil.maxPoints} Punkte',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                if (last != null)
+                  _ScoreBadge(
+                    text:
+                        '≈ ${formatPoints(last.pointsFor(teil))}/${teil.maxPoints}',
+                    pass: last.fraction >= passFraction,
+                  ),
+              ],
+            ),
+            if (marked.length >= 2) ...[
+              const SizedBox(height: 12),
+              _Trend(
+                fractions: [
+                  for (final a in marked.take(10).toList().reversed)
+                    a.marking!.fraction,
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: onNew,
+              icon: const Icon(Icons.edit_note),
+              label: const Text('Neue Aufgabe'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bars for the latest scores (oldest left), with the 60% pass line.
+class _Trend extends StatelessWidget {
+  final List<double> fractions;
+  const _Trend({required this.fractions});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const height = 48.0;
+    return Semantics(
+      label:
+          'Last ${fractions.length} scores: '
+          '${fractions.map((f) => '${(f * 100).round()}%').join(', ')}',
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: height * passFraction,
+              child: Container(height: 1, color: theme.colorScheme.outline),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final f in fractions)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Container(
+                        height: (height * f).clamp(2, height),
+                        decoration: BoxDecoration(
+                          color: f >= passFraction
+                              ? Colors.green.shade600
+                              : theme.colorScheme.error,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScoreBadge extends StatelessWidget {
+  final String text;
+  final bool pass;
+  const _ScoreBadge({required this.text, required this.pass});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = pass
+        ? Colors.green.shade700
+        : Theme.of(context).colorScheme.error;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: color),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class _AttemptTile extends StatelessWidget {
+  final SchreibenAttempt attempt;
+  final ValueChanged<SchreibenAttempt> onTap;
+  const _AttemptTile({required this.attempt, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final a = attempt;
+    final m = a.marking;
+    final d = a.started;
+    final date = '${d.day}.${d.month}.${d.year}';
+    final (String trailing, IconData icon) = switch (a.status) {
+      AttemptStatus.draft => ('Weiterschreiben', Icons.edit_outlined),
+      AttemptStatus.submitted => ('Jetzt bewerten', Icons.hourglass_empty),
+      AttemptStatus.marked => (
+        '≈ ${formatPoints(m!.pointsFor(a.teil))}/${a.teil.maxPoints}',
+        Icons.check_circle_outline,
+      ),
+    };
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon),
+      title: Text('${a.teil.label} · ${a.task.topic}'),
+      subtitle: Text('$date · ${a.wordCount} Wörter'),
+      trailing: Text(trailing),
+      onTap: () => onTap(a),
+    );
+  }
+}
+
+class _OfficialLinks extends StatelessWidget {
+  const _OfficialLinks();
+
+  static const _links = [
+    (
+      'Modellsatz (PDF)',
+      'https://www.goethe.de/pro/relaunch/prf/materialien/B1/b1_modellsatz_erwachsene.pdf',
+    ),
+    (
+      'Übungssatz (PDF)',
+      'https://www.goethe.de/pro/relaunch/prf/materialien/B1/B1_Uebungssatz_Erwachsene.pdf',
+    ),
+    ('Online-Training', 'https://www.goethe.de/de/spr/prf/ueb/pb1.html'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Offizielle Übungstests', style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          'For a full mock exam, do an official practice test about 2–3 weeks '
+          'before the exam. Its sample answers are also a good check of how '
+          'well the app\'s estimates match.',
+          style: theme.textTheme.bodySmall,
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (label, url) in _links)
+              ActionChip(
+                avatar: const Icon(Icons.open_in_new, size: 16),
+                label: Text(label),
+                onPressed: () async {
+                  final ok = await launchUrl(
+                    Uri.parse(url),
+                    mode: LaunchMode.externalApplication,
+                  );
+                  if (!ok && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not open $url')),
+                    );
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _TaskOptions {
+  final String? topic;
+  final bool timed;
+  const _TaskOptions(this.topic, this.timed);
+}
+
+class _NewTaskSheet extends StatefulWidget {
+  final SchreibenTeil teil;
+  const _NewTaskSheet({required this.teil});
+
+  @override
+  State<_NewTaskSheet> createState() => _NewTaskSheetState();
+}
+
+class _NewTaskSheetState extends State<_NewTaskSheet> {
+  final _topic = TextEditingController();
+  bool _timed = false;
+
+  @override
+  void dispose() {
+    _topic.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(
+    context,
+    _TaskOptions(
+      _topic.text.trim().isEmpty ? null : _topic.text.trim(),
+      _timed,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final t = widget.teil;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${t.label} · ${t.title}', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _topic,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(
+              labelText: 'Eigenes Thema (optional)',
+              hintText: 'Leave empty for a random B1 topic',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('Mit Zeitlimit (${t.minutes} Min)'),
+            subtitle: const Text('Like in the exam'),
+            value: _timed,
+            onChanged: (v) => setState(() => _timed = v),
+          ),
+          const SizedBox(height: 8),
+          FilledButton(
+            onPressed: _submit,
+            child: const Text('Aufgabe erstellen'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Waits for task generation; pops with the task, or shows the error.
+class _GeneratingDialog extends StatefulWidget {
+  final Future<SchreibenTask> future;
+  const _GeneratingDialog({required this.future});
+
+  @override
+  State<_GeneratingDialog> createState() => _GeneratingDialogState();
+}
+
+class _GeneratingDialogState extends State<_GeneratingDialog> {
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.future.then(
+      (t) {
+        if (mounted) Navigator.pop(context, t);
+      },
+      onError: (Object e) {
+        if (mounted) setState(() => _error = e);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final error = _error;
+    if (error != null) {
+      return AlertDialog(
+        title: const Text('Keine Aufgabe'),
+        content: Text(friendlyError(error)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      );
+    }
+    return const AlertDialog(
+      content: Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          SizedBox(width: 16),
+          Expanded(child: Text('Gemini schreibt eine Aufgabe…')),
+        ],
+      ),
+    );
+  }
+}

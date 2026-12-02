@@ -38,6 +38,7 @@ dependencies:
   shared_preferences: ^2.5.3
   html: ^0.15.7
   fsrs: ^2.0.1
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/gemini_client.dart';
 import '../services/grammar_service.dart';
 import '../services/settings_store.dart';
 
@@ -14,6 +15,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _store = SettingsStore();
   final _controller = TextEditingController();
   final _modelController = TextEditingController();
+  final _markingModelController = TextEditingController();
   bool _obscure = true;
 
   @override
@@ -25,18 +27,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _store.getModel().then((m) {
       if (mounted && m != null) _modelController.text = m;
     });
+    _store.getMarkingModel().then((m) {
+      if (mounted && m != null) _markingModelController.text = m;
+    });
   }
 
   @override
   void dispose() {
     _controller.dispose();
     _modelController.dispose();
+    _markingModelController.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     await _store.setApiKey(_controller.text);
     await _store.setModel(_modelController.text);
+    await _store.setMarkingModel(_markingModelController.text);
     if (!mounted) return;
     ScaffoldMessenger.of(
       context,
@@ -51,10 +58,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('Grammar explanations', style: theme.textTheme.titleMedium),
+          Text('Google Gemini', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           const Text(
-            'Tapping "Explain grammar" sends the sentence to Google Gemini. '
+            '"Explain grammar" and the Prüfung tab (writing tasks and marking) '
+            'use Google Gemini. '
             'Get a free API key at aistudio.google.com (no credit card needed). '
             'The free tier has per-minute and daily limits; on the free tier '
             'Google may use requests to improve its models. '
@@ -82,11 +90,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
             autocorrect: false,
             enableSuggestions: false,
             decoration: const InputDecoration(
-              labelText: 'Model (optional)',
+              labelText: 'Model for explanations and tasks (optional)',
               hintText: GrammarService.defaultModel,
               helperText:
                   'Leave empty for ${GrammarService.defaultModel}. '
                   'Try gemini-flash-latest for better answers (lower free quota).',
+              helperMaxLines: 2,
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _markingModelController,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Model for marking exam texts (optional)',
+              hintText: GeminiClient.markingModel,
+              helperText:
+                  'Leave empty for ${GeminiClient.markingModel}. '
+                  'Its free quota is small (roughly 20 a day).',
               helperMaxLines: 2,
               border: OutlineInputBorder(),
             ),

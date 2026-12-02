@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'dictionary_service.dart';
+import 'exam_models.dart' show mistakeWordType;
 import 'flashcards.dart';
 
 class DeckStats {
@@ -103,7 +104,8 @@ class CardStore {
   /// Word forms of saved cards (excluding ones marked "Kenne ich schon").
   Future<Set<String>> highlightForms() async => {
     for (final c in await all())
-      if (!c.known) ...c.surfaceForms,
+      // Mistake cards are whole sentences, not words to spot in a text.
+      if (!c.known && c.wordType != mistakeWordType) ...c.surfaceForms,
   };
 
   Future<void> update(Flashcard card) async {
