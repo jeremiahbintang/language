@@ -64,6 +64,13 @@ class DictionaryService {
 
   final _cache = <String, List<GermanEntry>>{};
   final _enCache = <String, Future<List<_EnSense>>>{};
+  final http.Client? _client;
+
+  DictionaryService({http.Client? client}) : _client = client;
+
+  Future<http.Response> _get(Uri uri) => _client != null
+      ? _client.get(uri, headers: wikimediaHeaders)
+      : http.get(uri, headers: wikimediaHeaders);
 
   /// Looks up [word]. At the start of a sentence a capitalized word may be an
   /// ordinary lowercase word ("Die"), so both spellings are considered.
@@ -122,10 +129,16 @@ class DictionaryService {
     }
     // When the word has its own entry, put the base word first only for
     // declined forms ("schönen" → schön), not for verb-conjugation matches
-    // ("schön" as a colloquial form of the rare verb "schönen").
+    // ("schön" as a colloquial form of the rare verb "schönen"). A word with
+    // its own noun entry means that noun: "Haus" is the house, not the
+    // genitive of "Hau".
+    final ownNoun = entries.any(
+      (e) => !e.isInflectedForm && !e.isName && e.wordType == 'Substantiv',
+    );
     final lemmaFirst =
         lemmaEntries.isNotEmpty &&
-        (!hasFullEntry || forms.any((f) => f.wordType == 'Deklinierte Form'));
+        (!hasFullEntry ||
+            (!ownNoun && forms.any((f) => f.wordType == 'Deklinierte Form')));
     return DictResult(
       found,
       await _fillEnglish(entries),
@@ -296,7 +309,7 @@ class DictionaryService {
         'origin': '*',
       },
     );
-    final res = await http.get(uri, headers: wikimediaHeaders);
+    final res = await _get(uri);
     if (res.statusCode == 429) {
       throw Exception('Too many lookups — wait a few seconds and try again.');
     }
@@ -405,9 +418,8 @@ class DictionaryService {
       });
 
   Future<List<_EnSense>> _fetchEnSenses(String word) async {
-    final res = await http.get(
+    final res = await _get(
       Uri.parse(_enDefinition + Uri.encodeComponent(word)),
-      headers: wikimediaHeaders,
     );
     if (res.statusCode == 404) return const [];
     if (res.statusCode != 200) {
