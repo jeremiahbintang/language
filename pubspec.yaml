@@ -39,6 +39,8 @@ dependencies:
   html: ^0.15.7
   fsrs: ^2.0.1
   url_launcher: ^6.3.2
+  just_audio: ^0.10.6
+  xml: ^6.6.1
 
 dev_dependencies:
   flutter_test:

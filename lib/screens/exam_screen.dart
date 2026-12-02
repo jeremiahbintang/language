@@ -6,9 +6,12 @@ import '../services/exam_models.dart';
 import '../services/exam_service.dart';
 import '../services/exam_store.dart';
 import '../services/gemini_client.dart';
+import '../services/quiz.dart';
 import '../services/settings_store.dart';
 import '../widgets/api_key_prompt.dart';
 import 'feedback_screen.dart';
+import 'listening_screen.dart';
+import 'news_screen.dart';
 import 'writing_screen.dart';
 
 /// "Prüfung" tab: Goethe-Zertifikat B1 practice (Schreiben for now).
@@ -22,6 +25,7 @@ class ExamScreen extends StatefulWidget {
 class ExamScreenState extends State<ExamScreen> {
   final _store = ExamStore();
   List<SchreibenAttempt>? _attempts;
+  List<QuizResult> _quizzes = const [];
 
   @override
   void initState() {
@@ -31,7 +35,13 @@ class ExamScreenState extends State<ExamScreen> {
 
   Future<void> reload() async {
     final a = await _store.all();
-    if (mounted) setState(() => _attempts = a);
+    final q = await QuizStore().all();
+    if (mounted) {
+      setState(() {
+        _attempts = a;
+        _quizzes = q;
+      });
+    }
   }
 
   Future<void> _newTask(SchreibenTeil teil) async {
@@ -86,6 +96,11 @@ class ExamScreenState extends State<ExamScreen> {
     await reload();
   }
 
+  Future<void> _push(Widget screen) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+    await reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final attempts = _attempts;
@@ -105,16 +120,43 @@ class ExamScreenState extends State<ExamScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          Text(
-            'Goethe-Zertifikat B1 · Schreiben',
-            style: theme.textTheme.titleMedium,
-          ),
+          Text('Goethe-Zertifikat B1', style: theme.textTheme.titleLarge),
           const SizedBox(height: 4),
           Text(
-            'Pass mark: 60%. Scores are Gemini\'s estimates.',
+            'Pass mark: 60% per module. Scores are Gemini\'s estimates.',
             style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
+          _QuizCard(
+            kind: QuizKind.lesen,
+            title: 'Lesen',
+            description:
+                'Read a news article or story, then answer exam-style '
+                'questions at the end of the text.',
+            results: _quizzes.where((r) => r.kind == QuizKind.lesen).toList(),
+            buttonLabel: 'Artikel lesen',
+            buttonIcon: Icons.newspaper_outlined,
+            onStart: () => _push(
+              Scaffold(
+                appBar: AppBar(title: const Text('Lesen')),
+                body: const NewsScreen(),
+              ),
+            ),
+          ),
+          _QuizCard(
+            kind: QuizKind.hoeren,
+            title: 'Hören',
+            description:
+                'Listen to a Deutsche Welle podcast and answer exam-style '
+                'questions; the script is shown afterwards.',
+            results: _quizzes.where((r) => r.kind == QuizKind.hoeren).toList(),
+            buttonLabel: 'Podcast hören',
+            buttonIcon: Icons.headphones_outlined,
+            onStart: () => _push(const EpisodesScreen()),
+          ),
+          const SizedBox(height: 12),
+          Text('Schreiben', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 8),
           for (final teil in SchreibenTeil.values)
             _TeilCard(
               teil: teil,
@@ -134,6 +176,90 @@ class ExamScreenState extends State<ExamScreen> {
           const SizedBox(height: 24),
           const _OfficialLinks(),
         ],
+      ),
+    );
+  }
+}
+
+/// Lesen or Hören: latest score, trend and a way to start.
+class _QuizCard extends StatelessWidget {
+  final QuizKind kind;
+  final String title;
+  final String description;
+
+  /// Newest first.
+  final List<QuizResult> results;
+  final String buttonLabel;
+  final IconData buttonIcon;
+  final VoidCallback onStart;
+
+  const _QuizCard({
+    required this.kind,
+    required this.title,
+    required this.description,
+    required this.results,
+    required this.buttonLabel,
+    required this.buttonIcon,
+    required this.onStart,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final last = results.firstOrNull;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 2),
+                      Text(description, style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+                if (last != null)
+                  _ScoreBadge(
+                    text: '${last.correctCount}/${last.questions.length}',
+                    pass: last.fraction >= passFraction,
+                  ),
+              ],
+            ),
+            if (results.length >= 2) ...[
+              const SizedBox(height: 12),
+              _Trend(
+                fractions: [
+                  for (final r in results.take(10).toList().reversed)
+                    r.fraction,
+                ],
+              ),
+            ],
+            if (last != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Zuletzt: ${last.title}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: onStart,
+              icon: Icon(buttonIcon),
+              label: Text(buttonLabel),
+            ),
+          ],
+        ),
       ),
     );
   }

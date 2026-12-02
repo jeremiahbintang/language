@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../services/card_store.dart';
 import '../services/models.dart';
 import '../services/text_utils.dart';
+import '../services/quiz.dart';
+import '../widgets/quiz_section.dart';
 import '../widgets/word_sheet.dart';
 import '../services/errors.dart';
 
@@ -140,6 +142,13 @@ class _ReaderBody extends StatelessWidget {
               onSheetClosed: onSheetClosed,
             ),
           ),
+        const Divider(height: 40),
+        QuizSection(
+          kind: QuizKind.lesen,
+          title: text.title,
+          source: text.source,
+          paragraphs: text.paragraphs,
+        ),
       ],
     );
   }
