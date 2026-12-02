@@ -24,7 +24,8 @@ android {
         applicationId = "dev.deutschlesen.deutsch_lesen"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // just_audio (audio_session) needs Android 7.0+.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
