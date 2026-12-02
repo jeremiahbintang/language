@@ -55,13 +55,15 @@ class SeparableMatch {
 
 /// German dictionary backed by de.wiktionary.org (gender, plural, verb forms,
 /// German meanings, English translations). Falls back to en.wiktionary.org
-/// only to find the base form of inflected words missing from de.wiktionary.
+/// to find the base form of inflected words missing from de.wiktionary, and
+/// for English meanings when de.wiktionary lists no English translation.
 class DictionaryService {
   static const _deApi = 'https://de.wiktionary.org/w/api.php';
   static const _enDefinition =
       'https://en.wiktionary.org/api/rest_v1/page/definition/';
 
   final _cache = <String, List<GermanEntry>>{};
+  final _enCache = <String, Future<List<_EnSense>>>{};
 
   /// Looks up [word]. At the start of a sentence a capitalized word may be an
   /// ordinary lowercase word ("Die"), so both spellings are considered.
@@ -124,7 +126,12 @@ class DictionaryService {
     final lemmaFirst =
         lemmaEntries.isNotEmpty &&
         (!hasFullEntry || forms.any((f) => f.wordType == 'Deklinierte Form'));
-    return DictResult(found, entries, lemmaEntries, lemmaFirst: lemmaFirst);
+    return DictResult(
+      found,
+      await _fillEnglish(entries),
+      await _fillEnglish(lemmaEntries),
+      lemmaFirst: lemmaFirst,
+    );
   }
 
   /// Checks (verb form, prefix) [candidates] in order and returns the first
@@ -149,7 +156,10 @@ class DictionaryService {
       final verb = pages[compound]
           ?.where((e) => e.wordType == 'Verb' && !e.isInflectedForm)
           .firstOrNull;
-      if (verb != null) return SeparableMatch(form, prefix, verb);
+      if (verb != null) {
+        final filled = (await _fillEnglish([verb])).first;
+        return SeparableMatch(form, prefix, filled);
+      }
     }
     return null;
   }
@@ -321,31 +331,110 @@ class DictionaryService {
     return result;
   }
 
+  /// Fills in English meanings from en.wiktionary for complete entries whose
+  /// de.wiktionary page has no English translation (e.g. "Umverteilung").
+  /// Failures are ignored: the entry is just shown without English.
+  Future<List<GermanEntry>> _fillEnglish(List<GermanEntry> entries) async {
+    if (!entries.any(_needsEnglish)) return entries;
+    return Future.wait([
+      for (final e in entries)
+        if (!_needsEnglish(e))
+          Future.value(e)
+        else
+          _enSenses(e.word).then((senses) {
+            final pos = _enPartOfSpeech[e.wordType];
+            final matching = senses.where((s) => s.partOfSpeech == pos);
+            final defs = (matching.isNotEmpty ? matching : senses)
+                .expand((s) => s.definitions)
+                .toSet()
+                .take(3)
+                .toList();
+            return defs.isEmpty ? e : e.withEnglish(defs);
+          }, onError: (_) => e),
+    ]);
+  }
+
+  static bool _needsEnglish(GermanEntry e) =>
+      e.english.isEmpty && !e.isInflectedForm && !e.isName;
+
+  static const _enPartOfSpeech = {
+    'Substantiv': 'Noun',
+    'Verb': 'Verb',
+    'Adjektiv': 'Adjective',
+    'Adverb': 'Adverb',
+    'Präposition': 'Preposition',
+    'Konjunktion': 'Conjunction',
+    'Subjunktion': 'Conjunction',
+    'Interjektion': 'Interjection',
+    'Numerale': 'Numeral',
+    'Partikel': 'Particle',
+  };
+
+  /// German senses on en.wiktionary for [word] (cached; empty if none).
+  Future<List<_EnSense>> _enSenses(String word) =>
+      _enCache[word] ??= _fetchEnSenses(word).catchError((Object e) {
+        _enCache.remove(word); // allow a retry later
+        throw e;
+      });
+
+  Future<List<_EnSense>> _fetchEnSenses(String word) async {
+    final res = await http.get(
+      Uri.parse(_enDefinition + Uri.encodeComponent(word)),
+      headers: wikimediaHeaders,
+    );
+    if (res.statusCode == 404) return const [];
+    if (res.statusCode != 200) {
+      throw Exception('en.wiktionary request failed (${res.statusCode})');
+    }
+    final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    return [
+      for (final e in (data['de'] as List? ?? []).cast<Map<String, dynamic>>())
+        _EnSense.fromJson(e),
+    ];
+  }
+
   /// Uses en.wiktionary "form of" definitions to find a base word.
   Future<String?> _englishLemma(List<String> candidates) async {
     for (final c in candidates) {
-      final res = await http.get(
-        Uri.parse(_enDefinition + Uri.encodeComponent(c)),
-        headers: wikimediaHeaders,
-      );
-      if (res.statusCode != 200) continue;
-      final data =
-          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      for (final e
-          in (data['de'] as List? ?? []).cast<Map<String, dynamic>>()) {
-        for (final d
-            in (e['definitions'] as List).cast<Map<String, dynamic>>()) {
-          final frag = html_parser.parseFragment(
-            d['definition'] as String? ?? '',
-          );
-          final lemma = frag
-              .querySelector('.form-of-definition-link a')
-              ?.text
-              .trim();
-          if (lemma != null && lemma.isNotEmpty) return lemma;
-        }
+      final List<_EnSense> senses;
+      try {
+        senses = await _enSenses(c);
+      } catch (_) {
+        continue;
+      }
+      for (final s in senses) {
+        if (s.formOf.isNotEmpty) return s.formOf.first;
       }
     }
     return null;
+  }
+}
+
+/// One part-of-speech section of a German word on en.wiktionary.
+class _EnSense {
+  final String partOfSpeech; // "Noun", "Verb", …
+  final List<String> definitions; // plain-text glosses
+  final List<String> formOf; // base words for "inflection of …" senses
+
+  _EnSense(this.partOfSpeech, this.definitions, this.formOf);
+
+  factory _EnSense.fromJson(Map<String, dynamic> json) {
+    final defs = <String>[];
+    final formOf = <String>[];
+    for (final d
+        in (json['definitions'] as List? ?? []).cast<Map<String, dynamic>>()) {
+      final frag = html_parser.parseFragment(d['definition'] as String? ?? '');
+      final lemma = frag
+          .querySelector('.form-of-definition-link a')
+          ?.text
+          .trim();
+      if (lemma != null && lemma.isNotEmpty) {
+        formOf.add(lemma);
+        continue;
+      }
+      final text = frag.text?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+      if (text.isNotEmpty) defs.add(text);
+    }
+    return _EnSense(json['partOfSpeech'] as String? ?? '', defs, formOf);
   }
 }

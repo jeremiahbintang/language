@@ -54,6 +54,27 @@ class GermanEntry {
     this.isName = false,
   });
 
+  /// Same entry with [english] translations (e.g. filled in from
+  /// en.wiktionary when de.wiktionary has none).
+  GermanEntry withEnglish(List<String> english) => GermanEntry(
+    word: word,
+    wordType: wordType,
+    genders: genders,
+    plural: plural,
+    genitive: genitive,
+    present3: present3,
+    preterite: preterite,
+    participle: participle,
+    auxiliary: auxiliary,
+    comparative: comparative,
+    superlative: superlative,
+    meanings: meanings,
+    english: english,
+    lemma: lemma,
+    grammarNotes: grammarNotes,
+    isName: isName,
+  );
+
   bool get isNoun => genders.isNotEmpty || wordType == 'Substantiv';
   bool get isVerb => wordType == 'Verb';
   bool get isInflectedForm => lemma != null;
