@@ -81,6 +81,7 @@ class _WordSheetState extends State<WordSheet> {
 
   Future<void> _explain() async {
     final key = await _store.getApiKey();
+    final model = await _store.getModel();
     if (!mounted) return;
     if (key == null) {
       final go = await showDialog<bool>(
@@ -88,7 +89,8 @@ class _WordSheetState extends State<WordSheet> {
         builder: (c) => AlertDialog(
           title: const Text('API key needed'),
           content: const Text(
-            'Grammar explanations use Claude. Add your Anthropic API key in Settings.',
+            'Grammar explanations use Google Gemini. Add a free API key from '
+            'aistudio.google.com in Settings.',
           ),
           actions: [
             TextButton(
@@ -114,6 +116,7 @@ class _WordSheetState extends State<WordSheet> {
         apiKey: key,
         word: widget.word,
         sentence: widget.sentence,
+        model: model ?? GrammarService.defaultModel,
       );
     });
   }
@@ -269,7 +272,7 @@ class _WordSheetState extends State<WordSheet> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           SizedBox(width: 12),
-                          Text('Asking Claude…'),
+                          Text('Asking Gemini…'),
                         ],
                       ),
                     );

@@ -13,6 +13,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final _store = SettingsStore();
   final _controller = TextEditingController();
+  final _modelController = TextEditingController();
   bool _obscure = true;
 
   @override
@@ -21,16 +22,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _store.getApiKey().then((k) {
       if (mounted && k != null) _controller.text = k;
     });
+    _store.getModel().then((m) {
+      if (mounted && m != null) _modelController.text = m;
+    });
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _modelController.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
     await _store.setApiKey(_controller.text);
+    await _store.setModel(_modelController.text);
     if (!mounted) return;
     ScaffoldMessenger.of(
       context,
@@ -48,9 +54,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text('Grammar explanations', style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
           const Text(
-            'Tapping "Explain grammar" sends the sentence to Claude '
-            '(${GrammarService.model}). Paste an Anthropic API key from '
-            'console.anthropic.com. Each explanation costs a fraction of a cent. '
+            'Tapping "Explain grammar" sends the sentence to Google Gemini. '
+            'Get a free API key at aistudio.google.com (no credit card needed). '
+            'The free tier has per-minute and daily limits; on the free tier '
+            'Google may use requests to improve its models. '
             'The key is stored only on this device.',
           ),
           const SizedBox(height: 16),
@@ -60,13 +67,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
             autocorrect: false,
             enableSuggestions: false,
             decoration: InputDecoration(
-              labelText: 'Anthropic API key',
-              hintText: 'sk-ant-…',
+              labelText: 'Gemini API key',
+              hintText: 'AIza…',
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(
                 icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
                 onPressed: () => setState(() => _obscure = !_obscure),
               ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _modelController,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Model (optional)',
+              hintText: GrammarService.defaultModel,
+              helperText:
+                  'Leave empty for ${GrammarService.defaultModel}. '
+                  'Try gemini-flash-latest for better answers (lower free quota).',
+              helperMaxLines: 2,
+              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 12),

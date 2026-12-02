@@ -9,11 +9,12 @@ class GrammarException implements Exception {
   String toString() => message;
 }
 
-/// Explains the grammar of a German sentence via the Claude API (raw HTTP —
-/// there is no official Dart SDK). Uses the user's own API key.
+/// Explains the grammar of a German sentence via the Google Gemini API
+/// (free tier, raw HTTP). Uses the user's own API key from Google AI Studio.
 class GrammarService {
-  static const _url = 'https://api.anthropic.com/v1/messages';
-  static const model = 'claude-opus-5-5';
+  /// "-latest" alias so the app keeps working when Google retires a version.
+  /// Flash-Lite has the most generous free-tier daily quota.
+  static const defaultModel = 'gemini-flash-lite-latest';
 
   static const _system = '''
 You are a patient German tutor for an English-speaking learner (around A2–B1).
@@ -34,58 +35,82 @@ If the text uses older spelling (e.g. "daß", "Thür"), mention the modern spell
     required String apiKey,
     required String word,
     required String sentence,
+    String model = defaultModel,
   }) async {
     final http.Response res;
     try {
       res = await http.post(
-        Uri.parse(_url),
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2026-10-21',
-          // Re-run on another model if a safety classifier declines.
-          'anthropic-beta': 'server-side-fallback-2026-07-01',
-          // Needed for the web build (calls straight from the browser).
-          'anthropic-dangerous-direct-browser-access': 'true',
-        },
+        Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/'
+          '${Uri.encodeComponent(model)}:generateContent',
+        ),
+        headers: {'content-type': 'application/json', 'x-goog-api-key': apiKey},
         body: jsonEncode({
-          'model': model,
-          'max_tokens': 16000,
-          'fallbacks': 'default',
-          // Short tutoring answers don't need deep thinking.
-          'output_config': {'effort': 'low'},
-          'system': _system,
-          'messages': [
+          'system_instruction': {
+            'parts': [
+              {'text': _system},
+            ],
+          },
+          'contents': [
             {
               'role': 'user',
-              'content': 'Sentence: $sentence\nTapped word: $word',
+              'parts': [
+                {'text': 'Sentence: $sentence\nTapped word: $word'},
+              ],
             },
           ],
+          'generationConfig': {'maxOutputTokens': 4096, 'temperature': 0.3},
         }),
       );
     } catch (e) {
       throw GrammarException('Network error: $e');
     }
 
-    final body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final Map<String, dynamic> body;
+    try {
+      body = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    } catch (_) {
+      throw GrammarException('Gemini API error: HTTP ${res.statusCode}');
+    }
     if (res.statusCode != 200) {
       final msg = body['error']?['message'] ?? 'HTTP ${res.statusCode}';
       throw GrammarException(switch (res.statusCode) {
-        401 => 'Invalid API key. Check it in Settings.',
-        429 => 'Rate limited — try again in a moment.',
-        _ => 'Claude API error: $msg',
+        400 when '$msg'.contains('API key') =>
+          'Invalid API key. Check it in Settings.',
+        401 || 403 => 'Invalid API key. Check it in Settings.',
+        404 => 'Model "$model" not found. Check the model name in Settings.',
+        429 =>
+          'Free-tier limit reached — wait a minute (or until tomorrow '
+              'if the daily quota is used up).',
+        _ => 'Gemini API error: $msg',
       });
     }
-    if (body['stop_reason'] == 'refusal') {
-      throw GrammarException('Claude declined to answer this one.');
+
+    final blocked = body['promptFeedback']?['blockReason'];
+    if (blocked != null) {
+      throw GrammarException('Gemini declined to answer this one ($blocked).');
     }
-    final text = (body['content'] as List)
+    final candidates = (body['candidates'] as List?) ?? const [];
+    if (candidates.isEmpty) {
+      throw GrammarException('Empty response from Gemini.');
+    }
+    final first = candidates.first as Map<String, dynamic>;
+    final parts = (first['content']?['parts'] as List?) ?? const [];
+    final text = parts
         .cast<Map<String, dynamic>>()
-        .where((b) => b['type'] == 'text')
-        .map((b) => b['text'] as String)
-        .join('\n')
+        // Skip thought summaries if a thinking model returns them.
+        .where((p) => p['thought'] != true && p['text'] is String)
+        .map((p) => p['text'] as String)
+        .join()
         .trim();
-    if (text.isEmpty) throw GrammarException('Empty response from Claude.');
+    if (text.isEmpty) {
+      final reason = first['finishReason'];
+      throw GrammarException(
+        reason == 'SAFETY'
+            ? 'Gemini declined to answer this one.'
+            : 'Empty response from Gemini${reason != null ? ' ($reason)' : ''}.',
+      );
+    }
     return text;
   }
 }
