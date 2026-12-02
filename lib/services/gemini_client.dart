@@ -1,6 +1,15 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+
+/// A recording sent along with the prompt, introduced by [label].
+class GeminiAudio {
+  final String label;
+  final String mimeType;
+  final Uint8List bytes;
+  const GeminiAudio(this.label, this.bytes, {this.mimeType = 'audio/wav'});
+}
 
 class GeminiException implements Exception {
   final String message;
@@ -30,6 +39,7 @@ class GeminiClient {
     required String system,
     required String prompt,
     Map<String, dynamic>? responseSchema,
+    List<GeminiAudio> audio = const [],
     int maxOutputTokens = 4096,
     double temperature = 0.3,
   }) async {
@@ -52,6 +62,15 @@ class GeminiClient {
           'role': 'user',
           'parts': [
             {'text': prompt},
+            for (final a in audio) ...[
+              {'text': a.label},
+              {
+                'inline_data': {
+                  'mime_type': a.mimeType,
+                  'data': base64Encode(a.bytes),
+                },
+              },
+            ],
           ],
         },
       ],
@@ -72,7 +91,7 @@ class GeminiClient {
           await (c != null
                   ? c.post(uri, headers: headers, body: body)
                   : http.post(uri, headers: headers, body: body))
-              .timeout(const Duration(seconds: 90));
+              .timeout(Duration(seconds: audio.isEmpty ? 90 : 180));
     } catch (e) {
       throw GeminiException('Network error: $e');
     }

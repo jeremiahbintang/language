@@ -136,7 +136,8 @@ class CriterionResult {
 
   const CriterionResult(this.key, this.band, this.comment);
 
-  String get name => schreibenCriteria[key] ?? key;
+  String get name =>
+      schreibenCriteria[key] ?? (key == 'aussprache' ? 'Aussprache' : key);
 
   Map<String, dynamic> toJson() => {
     'key': key,

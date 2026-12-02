@@ -8,10 +8,14 @@ import '../services/exam_store.dart';
 import '../services/gemini_client.dart';
 import '../services/quiz.dart';
 import '../services/settings_store.dart';
+import '../services/sprechen_models.dart';
+import '../services/sprechen_service.dart';
 import '../widgets/api_key_prompt.dart';
 import 'feedback_screen.dart';
 import 'listening_screen.dart';
 import 'news_screen.dart';
+import 'sprechen_feedback_screen.dart';
+import 'sprechen_screen.dart';
 import 'writing_screen.dart';
 
 /// "Prüfung" tab: Goethe-Zertifikat B1 practice (Schreiben for now).
@@ -26,6 +30,7 @@ class ExamScreenState extends State<ExamScreen> {
   final _store = ExamStore();
   List<SchreibenAttempt>? _attempts;
   List<QuizResult> _quizzes = const [];
+  List<SprechenSession> _sprechen = const [];
 
   @override
   void initState() {
@@ -36,10 +41,12 @@ class ExamScreenState extends State<ExamScreen> {
   Future<void> reload() async {
     final a = await _store.all();
     final q = await QuizStore().all();
+    final sp = await SprechenStore().all();
     if (mounted) {
       setState(() {
         _attempts = a;
         _quizzes = q;
+        _sprechen = sp;
       });
     }
   }
@@ -61,7 +68,7 @@ class ExamScreenState extends State<ExamScreen> {
     final task = await showDialog<SchreibenTask>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _GeneratingDialog(
+      builder: (_) => _GeneratingDialog<SchreibenTask>(
         future: ExamService().generateTask(
           apiKey: key,
           model: model,
@@ -95,6 +102,53 @@ class ExamScreenState extends State<ExamScreen> {
     );
     await reload();
   }
+
+  Future<void> _newSprechen(SprechenType type) async {
+    final topic = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _TopicSheet(title: '${type.label} · ${type.title}'),
+    );
+    if (topic == null || !mounted) return;
+    final key = await requireApiKey(context, purpose: 'Sprechen practice');
+    if (key == null || !mounted) return;
+    final model = await SettingsStore().getModel() ?? GeminiClient.defaultModel;
+    final store = SprechenStore();
+    final recent = await store.recentTopics();
+    if (!mounted) return;
+    final task = await showDialog<SprechenTask>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _GeneratingDialog<SprechenTask>(
+        future: SprechenService().generateTask(
+          apiKey: key,
+          model: model,
+          type: type,
+          ownTopic: topic.isEmpty ? null : topic,
+          avoidTopics: recent,
+        ),
+      ),
+    );
+    if (task == null || !mounted) return;
+    final now = DateTime.now();
+    final session = SprechenSession(
+      id: now.microsecondsSinceEpoch.toString(),
+      task: task,
+      started: now,
+      turns: [
+        if (task.partnerOpening != null)
+          SpeechTurn(Speaker.partner, task.partnerOpening!),
+      ],
+    );
+    await store.save(session);
+    await _openSprechen(session);
+  }
+
+  Future<void> _openSprechen(SprechenSession s) => _push(
+    s.finished
+        ? SprechenFeedbackScreen(session: s)
+        : SprechenScreen(session: s),
+  );
 
   Future<void> _push(Widget screen) async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
@@ -174,7 +228,189 @@ class ExamScreenState extends State<ExamScreen> {
             for (final a in marked) _AttemptTile(attempt: a, onTap: _open),
           ],
           const SizedBox(height: 24),
+          Text('Sprechen', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 2),
+          Text(
+            'Your recordings are sent to Google Gemini for transcription '
+            'and feedback; on the free tier Google may use them to improve '
+            'its models.',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          for (final type in SprechenType.values)
+            _SprechenCard(
+              type: type,
+              marked: [
+                for (final s in _sprechen)
+                  if (s.type == type && s.marked) s,
+              ],
+              onNew: () => _newSprechen(type),
+            ),
+          if (_sprechen.any((s) => !s.marked)) ...[
+            const SizedBox(height: 8),
+            Text('Nicht fertig', style: theme.textTheme.titleSmall),
+            for (final s in _sprechen.where((s) => !s.marked))
+              _SessionTile(session: s, onTap: _openSprechen),
+          ],
+          if (_sprechen.any((s) => s.marked)) ...[
+            const SizedBox(height: 8),
+            Text('Verlauf', style: theme.textTheme.titleSmall),
+            for (final s in _sprechen.where((s) => s.marked))
+              _SessionTile(session: s, onTap: _openSprechen),
+          ],
+          const SizedBox(height: 24),
           const _OfficialLinks(),
+        ],
+      ),
+    );
+  }
+}
+
+class _SprechenCard extends StatelessWidget {
+  final SprechenType type;
+
+  /// Marked sessions of this type, newest first.
+  final List<SprechenSession> marked;
+  final VoidCallback onNew;
+
+  const _SprechenCard({
+    required this.type,
+    required this.marked,
+    required this.onNew,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final last = marked.firstOrNull?.feedback;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${type.label} · ${type.title}',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(type.description, style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+                if (last != null)
+                  _ScoreBadge(
+                    text: '≈ ${(last.fraction * 100).round()}%',
+                    pass: last.fraction >= passFraction,
+                  ),
+              ],
+            ),
+            if (marked.length >= 2) ...[
+              const SizedBox(height: 12),
+              _Trend(
+                fractions: [
+                  for (final s in marked.take(10).toList().reversed)
+                    s.feedback!.fraction,
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              onPressed: onNew,
+              icon: const Icon(Icons.mic_none),
+              label: const Text('Neue Übung'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionTile extends StatelessWidget {
+  final SprechenSession session;
+  final ValueChanged<SprechenSession> onTap;
+  const _SessionTile({required this.session, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = session;
+    final d = s.started;
+    final f = s.feedback;
+    final (String trailing, IconData icon) = f != null
+        ? ('≈ ${(f.fraction * 100).round()}%', Icons.check_circle_outline)
+        : s.finished
+        ? ('Jetzt bewerten', Icons.hourglass_empty)
+        : ('Weitermachen', Icons.mic_none);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon),
+      title: Text('${s.type.label} · ${s.task.topic}'),
+      subtitle: Text('${d.day}.${d.month}.${d.year}'),
+      trailing: Text(trailing),
+      onTap: () => onTap(s),
+    );
+  }
+}
+
+/// Asks for an optional own topic; pops with '' for a random one.
+class _TopicSheet extends StatefulWidget {
+  final String title;
+  const _TopicSheet({required this.title});
+
+  @override
+  State<_TopicSheet> createState() => _TopicSheetState();
+}
+
+class _TopicSheetState extends State<_TopicSheet> {
+  final _topic = TextEditingController();
+
+  @override
+  void dispose() {
+    _topic.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(context, _topic.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _topic,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(
+              labelText: 'Eigenes Thema (optional)',
+              hintText: 'Leave empty for a random B1 topic',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _submit,
+            child: const Text('Aufgabe erstellen'),
+          ),
         ],
       ),
     );
@@ -576,15 +812,15 @@ class _NewTaskSheetState extends State<_NewTaskSheet> {
 }
 
 /// Waits for task generation; pops with the task, or shows the error.
-class _GeneratingDialog extends StatefulWidget {
-  final Future<SchreibenTask> future;
+class _GeneratingDialog<T> extends StatefulWidget {
+  final Future<T> future;
   const _GeneratingDialog({required this.future});
 
   @override
-  State<_GeneratingDialog> createState() => _GeneratingDialogState();
+  State<_GeneratingDialog<T>> createState() => _GeneratingDialogState<T>();
 }
 
-class _GeneratingDialogState extends State<_GeneratingDialog> {
+class _GeneratingDialogState<T> extends State<_GeneratingDialog<T>> {
   Object? _error;
 
   @override
